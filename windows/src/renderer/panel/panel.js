@@ -7,7 +7,6 @@
   let settings = null;
   let keyDraft = '';
   let keyState = ''; // '', 'checking', 'ok', 'bad:<msg>'
-  let emailDraft = '';
   let toast = null;
 
   const ICON = {
@@ -47,16 +46,16 @@
     if (onboarded && all) {
       return `<div class="copy-line">Hold ${sc.keyCapsuleLabels.map((k) => `<span class="kbd">${k}</span>`).join('+')} to talk.</div>`;
     }
-    if (all && !settings.hasSubmittedEmail) {
-      return `<div class="copy-line">Drop your email to get started.</div><div class="copy-body" style="margin-top:4px">If I keep building this, I'll keep you in the loop.</div>`;
+    if (all && !(settings.keys && settings.keys.model && settings.keys.model.set)) {
+      return `<div class="copy-line">Add your API key to get started.</div><div class="copy-body" style="margin-top:4px">No account and no sign-in. The key is stored on this PC and never sent anywhere except the model endpoint you choose.</div>`;
     }
     if (all) return `<div class="copy-line">You're all set. Hit Start to meet Clicky.</div>`;
     if (onboarded) {
       return `<div class="copy-title">Permissions needed</div><div class="copy-body">Some permissions were revoked. Grant everything below to keep using Clicky.</div>`;
     }
-    return `<div class="copy-title">Hi, I'm Farza. This is Clicky.</div>
-      <div class="copy-body">A side project I made for fun to help me learn stuff as I use my computer. This is the Windows version, powered by Groq.</div>
-      <div class="copy-warn">Nothing runs in the background. Clicky will only take a screenshot when you press the hot key. So, you can give that permission in peace. If you are still sus, eh, I can't do much there champ.</div>`;
+    return `<div class="copy-title">Hi, I'm Clicky.</div>
+      <div class="copy-body">A companion that lives next to your cursor and helps you learn as you use your computer. It runs on your own model key, so there is no account to make.</div>
+      <div class="copy-warn">Nothing runs in the background. Clicky only takes a screenshot when you press the hot key, so you can grant that permission in peace.</div>`;
   }
 
   function keySection() {
@@ -95,9 +94,9 @@
   }
 
   function startArea() {
-    if (!settings.hasSubmittedEmail) {
-      return `<div class="sec"><div style="display:grid;gap:8px"><input id="email" class="field" type="email" placeholder="Enter your email" value="${esc(emailDraft)}">
-        <button class="btn btn-primary" data-act="submit-email" ${emailDraft.trim() ? '' : 'disabled'}>Submit</button></div></div>`;
+    const hasModel = settings.keys && settings.keys.model && settings.keys.model.set;
+    if (!hasModel) {
+      return `<div class="sec"><button class="btn btn-primary full" data-act="open-setup">Add your API keys</button></div>`;
     }
     return `<div class="sec"><button class="btn btn-primary full" data-act="start">Start</button></div>`;
   }
@@ -141,9 +140,9 @@
     quit: () => api.invoke('panel:action', { type: 'quit' }),
     replay: () => api.invoke('panel:action', { type: 'replay' }),
     start: () => api.invoke('panel:action', { type: 'start' }),
-    dm: () => api.invoke('panel:action', { type: 'open-url', url: 'https://x.com/farzatv' }),
     'open-groq': () => api.invoke('panel:action', { type: 'open-url', url: 'https://console.groq.com/keys' }),
     'open-home': () => api.invoke('panel:action', { type: 'home' }),
+    'open-setup': () => api.invoke('panel:action', { type: 'home', section: 'setup' }),
     'grant-mic': () => api.invoke('permissions:request', { name: 'microphone' }),
     'mode-fast': () => api.invoke('settings:set', { modelMode: 'fast' }),
     'mode-deep': () => api.invoke('settings:set', { modelMode: 'deep' }),
@@ -153,7 +152,6 @@
     'tts-windows': () => api.invoke('settings:set', { ttsProvider: 'windows' }),
     'toggle-cursor': () => api.invoke('panel:action', { type: 'cursor', enabled: !settings.cursorEnabled }),
     'change-key': () => { keyDraft = ' '; keyDraft = ''; keyState = 'edit'; settings.hasApiKey = false; render(); const k = document.getElementById('key'); if (k) k.focus(); },
-    'submit-email': () => { if (emailDraft.trim()) api.invoke('panel:action', { type: 'email', email: emailDraft.trim() }); },
     'stop-job': (el) => api.invoke('job:stop', { id: el.dataset.id }),
     'save-key': async () => {
       const key = (document.getElementById('key') || {}).value || '';
@@ -172,16 +170,10 @@
   });
   app.addEventListener('input', (e) => {
     if (e.target.id === 'key') keyDraft = e.target.value;
-    if (e.target.id === 'email') {
-      emailDraft = e.target.value;
-      const b = app.querySelector('[data-act="submit-email"]');
-      if (b) b.disabled = !emailDraft.trim();
-    }
   });
   app.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
       if (e.target.id === 'key') actions['save-key']();
-      if (e.target.id === 'email') actions['submit-email']();
     }
     if (e.key === 'Escape') actions.close();
   });

@@ -50,13 +50,25 @@ npm install
 npm run dist        # NSIS installer in windows/dist/
 ```
 
-## Groq API key
+## API keys (no account, no sign-in)
 
-Either:
+There is no login, no email step and no referral link. The first thing you see is **Home -> API keys**, and
+that page is the only setup the app needs:
 
-- Paste it in the panel or in Home -> Settings. It is validated against Groq, then encrypted with
-  Windows DPAPI (Electron `safeStorage`) and stored in your user profile.
-- Or set the `GROQ_API_KEY` environment variable before launching. The environment variable wins over a stored key.
+| Provider | Required | What it is for |
+| --- | --- | --- |
+| Model | **yes** | The brain. Groq, OpenAI, OpenRouter, or any OpenAI-compatible endpoint. A free Groq key works. |
+| Web search | no | Brave Search. Without it, search falls back to DuckDuckGo, which needs no key. |
+| Speech to text | no | Optional override; Whisper on your model endpoint is the default. |
+| Text to speech | no | Optional override; a Groq voice or an offline Windows voice is the default. |
+
+Each row has **Save and test**, which writes the key and then makes one real request to confirm it works
+(`/models` for the model endpoint, a one-result query for Brave). The model row also takes a base URL and a
+model id, so the app is not tied to one vendor.
+
+Keys are encrypted with Windows DPAPI (Electron `safeStorage`) in your user profile and are never exposed to
+the renderer or included in settings. Any provider can also come from an environment variable
+(`GROQ_API_KEY`, `BRAVE_API_KEY`, `OPENAI_API_KEY`, `ELEVENLABS_API_KEY`), which wins over a stored key.
 
 ## Using it
 
@@ -68,6 +80,7 @@ Either:
 | Ask for something to run later | Routines (for example "every weekday at 09:00 open my dashboard") are managed in Home -> Routines. |
 | Tell it to remember something | Facts are kept in Home -> Memory, typed and de-duplicated. Only the ones relevant to your question are sent to the model. You can delete them or merge duplicates. |
 | Pick a tone | Settings -> Tone: **Clicky** (warm, lowercase) or **Jarvis** (formal, dry, addresses you as "sir" or by name). |
+| Add or replace a key | Home -> API keys. No sign-in, no account, nothing metered on anyone's server. |
 
 Shortcut options: Control+Alt, Shift+Control, Control+Win, Control+Alt+Space, Shift+Control+Space.
 

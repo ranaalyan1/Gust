@@ -154,13 +154,6 @@ class CompanionManager {
     this._publishStatus();
   }
 
-  submitEmail(email) {
-    const trimmed = String(email || '').trim();
-    if (!trimmed) return;
-    this.settings.set({ hasSubmittedEmail: true, email: trimmed });
-    this._publishStatus();
-  }
-
   // ---------------------------------------------------------------- push to talk
   handleShortcutEvent(event) {
     switch (event.type) {

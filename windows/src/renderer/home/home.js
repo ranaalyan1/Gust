@@ -8,6 +8,8 @@
   let settings = null;
   let status = null;
   let memories = [];
+  let providers = [];
+  const keyStatus = {};
   let chat = [];
   const jobs = new Map();
   let draft = '';
@@ -22,6 +24,7 @@
     { id: 'agent', label: 'Agent jobs', icon: I('<circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4M5 5l3 3M16 16l3 3M19 5l-3 3M8 16l-3 3"/>') },
     { id: 'routines', label: 'Routines', icon: I('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>') },
     { id: 'memory', label: 'Memory', icon: I('<path d="M9 4a3 3 0 0 0-3 3v1a3 3 0 0 0-2 3 3 3 0 0 0 2 3v1a3 3 0 0 0 3 3h1V4zM15 4a3 3 0 0 1 3 3v1a3 3 0 0 1 2 3 3 3 0 0 1-2 3v1a3 3 0 0 1-3 3h-1V4z"/>') },
+    { id: 'setup', label: 'API keys', icon: I('<path d="M14 8a4 4 0 1 0-3.5 4L12 13l2 2 2-2 2 2 2-2-2-2z"/><circle cx="10" cy="8" r="1"/>') },
     { id: 'visuals', label: 'Visuals and 3D', icon: I('<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>') },
     { id: 'settings', label: 'Settings', icon: I('<circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3.9a7 7 0 0 0-2-1.2L14 3h-4l-.4 2.6a7 7 0 0 0-2 1.2l-2.3-.9-2 3.4 2 1.5A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-.9a7 7 0 0 0 2 1.2L10 21h4l.4-2.6a7 7 0 0 0 2-1.2l2.3.9 2-3.4-2-1.5c.1-.4.1-.8.1-1.2z"/>') },
   ];
@@ -100,6 +103,30 @@
         <div class="kv" style="margin-top:8px"><button class="btn btn-tertiary" data-act="tidy-mem">Tidy up (merge duplicates)</button><span class="muted">${mem.length} stored</span></div></div></div>`;
   }
 
+  // ------------------------------------------------------------ api keys
+  function setupView() {
+    const keys = (settings && settings.keys) || {};
+    if (!providers.length) {
+      return `<div class="page"><h1>API keys</h1><p class="lead">Loading the provider list.</p></div>`;
+    }
+    const cards = providers.map((p) => {
+      const st = keys[p.id] || {};
+      const status = keyStatus[p.id] || (st.fromEnv ? 'ok:coming from an environment variable' : st.set ? 'ok:saved' : '');
+      const isModel = p.id === 'model';
+      return `<div class="card"><h3>${esc(p.name)}${p.required ? '' : ' <span class="muted" style="font-weight:400">(optional)</span>'}</h3>
+        <div class="d" style="margin-bottom:8px">${esc(p.hint)}</div>
+        <div class="kv"><input id="key-${p.id}" type="password" class="field" placeholder="${st.set ? 'Paste a new key to replace it' : isModel ? 'gsk_...' : 'optional'}" value="">
+          <button class="btn btn-primary" style="animation:none" data-act="key-save" data-id="${p.id}">Save and test</button>
+          ${st.set && !st.fromEnv ? `<button class="btn btn-tertiary" data-act="key-clear" data-id="${p.id}">Remove</button>` : ''}</div>
+        ${isModel ? `<div class="kv" style="margin-top:8px"><input id="key-base-url" class="field" placeholder="Base URL" value="${esc(settings.groqBaseUrl || '')}"><input id="key-model-name" class="field" placeholder="Model id" value="${esc(settings.visionModel || '')}"></div>` : ''}
+        ${status ? `<div style="font-size:12px;margin-top:6px;color:${status.startsWith('ok') ? 'var(--success)' : '#ff9a9d'}">${esc(status.replace(/^ok:|^err:/, ''))}</div>` : ''}</div>`;
+    }).join('');
+    const ready = keys.model && keys.model.set;
+    return `<div class="page"><h1>API keys</h1><p class="lead">No account and no sign-in. Add the keys the agent needs; they are stored encrypted on this PC with Windows DPAPI and only ever sent to the endpoint you chose. The model key is the only one required.</p>
+      ${ready ? '' : '<div class="card" style="border-color:#ff9a9d"><div class="t">Add a model key to start</div><div class="d">Everything else is optional and falls back to a local default.</div></div>'}
+      ${cards}</div>`;
+  }
+
   // ------------------------------------------------------------ visuals
   function visualsView() {
     const demos = [
@@ -170,7 +197,7 @@
     renderNav();
     const keepFocus = document.activeElement && document.activeElement.id;
     const keepSel = keepFocus && document.activeElement.selectionStart;
-    const views = { chat: chatView, agent: jobsView, routines: routinesView, memory: memoryView, visuals: visualsView, settings: settingsView };
+    const views = { chat: chatView, agent: jobsView, routines: routinesView, memory: memoryView, setup: setupView, visuals: visualsView, settings: settingsView };
     const oldPage = main.querySelector('.page');
     const scroll = oldPage ? oldPage.scrollTop : 0;
     main.innerHTML = views[section]();
@@ -235,6 +262,31 @@
       if (r && r.ok) flash(`merged ${r.absorbed}, dropped ${r.dropped}, ${r.total} left`);
     },
     'make-model': () => { const t = val('modeltopic').trim(); if (t) api.invoke('chat:send', { text: `show me a 3D model of ${t}` }); },
+    'key-save': async (el) => {
+      const id = el.dataset.id;
+      const key = val('key-' + id).trim();
+      const payload = { id, key };
+      if (id === 'model') {
+        payload.baseUrl = val('key-base-url');
+        payload.model = val('key-model-name');
+      }
+      const saved = await api.invoke('keys:set', payload);
+      if (!saved || !saved.ok) { keyStatus[id] = 'err:' + ((saved && saved.error) || 'could not save'); render(); return; }
+      keyStatus[id] = 'ok:saved, testing';
+      render();
+      const r = await api.invoke('keys:verify', { id });
+      keyStatus[id] = r && r.ok
+        ? 'ok:verified' + (r.models && r.models.length ? ' (' + r.models.length + ' models available)' : r.note ? ' ' + r.note : '')
+        : 'err:' + ((r && r.error) || 'did not verify');
+      settings = await api.invoke('settings:get');
+      render();
+    },
+    'key-clear': async (el) => {
+      await api.invoke('keys:clear', { id: el.dataset.id });
+      keyStatus[el.dataset.id] = '';
+      settings = await api.invoke('settings:get');
+      render();
+    },
     'save-key': async () => {
       const key = val('keyin').trim();
       if (!key) return;
@@ -311,9 +363,12 @@
   api.on('home:section', (id) => { if (SECTIONS.some((s) => s.id === id)) setSection(id); });
   api.on('notify', (n) => flash(n.message, n.kind));
 
-  Promise.all([api.invoke('settings:get'), api.invoke('status:get'), api.invoke('chat:history'), api.invoke('app:info'), api.invoke('job:list'), api.invoke('memory:list')]).then(([st, s, h, info, js, mm]) => {
+  Promise.all([api.invoke('settings:get'), api.invoke('status:get'), api.invoke('chat:history'), api.invoke('app:info'), api.invoke('job:list'), api.invoke('memory:list'), api.invoke('keys:get')]).then(([st, s, h, info, js, mm, kk]) => {
     settings = st; status = s; chat = h || []; appInfo = info || {};
     memories = (mm && mm.memories) || [];
+    providers = (kk && kk.providers) || [];
+    // No model key yet: the first thing the user sees is the key page, not chat.
+    if (!(settings.keys && settings.keys.model && settings.keys.model.set)) section = 'setup';
     (js || []).forEach((j) => jobs.set(j.id, j));
     render();
   });

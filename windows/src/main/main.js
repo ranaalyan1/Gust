@@ -13,6 +13,7 @@ const { app, BrowserWindow, ipcMain, screen, shell, clipboard, desktopCapturer, 
 const log = require('./log');
 const { SettingsStore } = require('./settings');
 const { MemoryStore } = require('./memory');
+const { PROVIDERS, provider } = require('./providers');
 const { GroqClient } = require('./groq');
 const { createCapture } = require('./capture');
 const { SpeechQueue, speakWithSapi } = require('./tts');
@@ -404,6 +405,56 @@ function start() {
   });
 
   handle('settings:get', () => settings.getPublic());
+
+  // ---------------------------------------------------------------- api keys
+  async function verifyKey(id) {
+    const key = settings.getKey(id);
+    if (!key) return { ok: false, error: 'no key saved' };
+    const timeout = () => AbortSignal.timeout(15000);
+    try {
+      if (id === 'model') {
+        const base = String(settings.get('groqBaseUrl') || '').replace(/\/+$/, '');
+        const r = await fetch(base + '/models', { headers: { Authorization: 'Bearer ' + key }, signal: timeout() });
+        if (r.status === 401 || r.status === 403) return { ok: false, error: 'the endpoint rejected that key' };
+        if (!r.ok) return { ok: false, error: 'the endpoint returned ' + r.status };
+        const body = await r.json().catch(() => null);
+        const list = (body && (body.data || body.models)) || [];
+        const models = list.map((m) => (typeof m === 'string' ? m : m && (m.id || m.name))).filter(Boolean).slice(0, 60);
+        return { ok: true, models };
+      }
+      if (id === 'search') {
+        const r = await fetch('https://api.search.brave.com/res/v1/web/search?q=clicky&count=1', {
+          headers: { 'X-Subscription-Token': key, Accept: 'application/json' },
+          signal: timeout(),
+        });
+        if (r.status === 401 || r.status === 403) return { ok: false, error: 'brave rejected that key' };
+        if (!r.ok) return { ok: false, error: 'search returned ' + r.status };
+        return { ok: true };
+      }
+      return { ok: true, note: 'saved. it gets checked the first time it is used.' };
+    } catch (e) {
+      return { ok: false, error: (e && e.message) || 'could not reach the service' };
+    }
+  }
+
+  handle('keys:get', () => ({ ok: true, providers: PROVIDERS, keys: settings.keysPublic() }));
+  handle('keys:set', ({ id, key, baseUrl, model }) => {
+    if (!provider(id)) return { ok: false, error: 'unknown provider' };
+    settings.setKey(id, key);
+    if (id === 'model') {
+      const patch = {};
+      if (String(baseUrl || '').trim()) patch.groqBaseUrl = String(baseUrl).trim();
+      if (String(model || '').trim()) patch.visionModel = String(model).trim();
+      if (Object.keys(patch).length) settings.set(patch);
+    }
+    return { ok: true, keys: settings.keysPublic() };
+  });
+  handle('keys:clear', ({ id }) => {
+    if (!provider(id)) return { ok: false, error: 'unknown provider' };
+    settings.setKey(id, '');
+    return { ok: true, keys: settings.keysPublic() };
+  });
+  handle('keys:verify', ({ id }) => verifyKey(String(id || '')));
   handle('settings:set', (patch) => settings.set(patch));
   handle('settings:setApiKey', async ({ key }) => {
     const trimmed = String(key || '').trim();
@@ -446,9 +497,8 @@ function start() {
       case 'quit': quit(); break;
       case 'replay': companion.replayOnboarding(); break;
       case 'start': companion.triggerOnboarding(); break;
-      case 'home': wm.hidePanel(); wm.openHome(); break;
+      case 'home': wm.hidePanel(); wm.openHome(p.section); break;
       case 'cursor': companion.setCursorEnabled(!!p.enabled); break;
-      case 'email': companion.submitEmail(p.email); break;
       case 'open-url':
         if (/^https:\/\//i.test(String(p.url || ''))) shell.openExternal(p.url);
         break;
