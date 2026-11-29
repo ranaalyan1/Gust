@@ -72,7 +72,14 @@ function buildToolDefinitions({ desktopAllowed, powershellAllowed }) {
     }, ['kind', 'numbers']),
     fn('say', 'Say one short sentence out loud to the user (progress note).', { text: str('lowercase casual sentence') }, ['text']),
     fn('ask_user', 'Ask the user a question or for permission and wait for the answer. Use before anything risky.', { question: str('the question') }, ['question']),
-    fn('remember', 'Remember a fact about the user for later.', { fact: str('short fact') }, ['fact']),
+    fn('remember', 'Remember a fact about the user for later.', {
+      fact: str('short fact, one sentence'),
+      kind: str('identity|preference|person|project|routine|event|note'),
+    }, ['fact']),
+    fn('recall', 'Search long-term memory for what you already know about the user or the task before asking them.', {
+      query: str('what to look for'),
+      limit: num('how many memories, default 8'),
+    }, ['query']),
     fn('finish', 'Finish the job with a short spoken summary.', { summary: str('one or two lowercase sentences') }, ['summary'])
   );
   if (powershellAllowed) {
@@ -206,6 +213,10 @@ class AgentRunner {
           jobMode: job.mode,
           coordinateSpace: settings.coordinateSpace,
           memoryFacts: settings.memory,
+          memoryBlock: this.d.memory
+            ? this.d.memory.render({ query: job.task, limit: (settings.memoryEngine && settings.memoryEngine.recallLimit) || 14 })
+            : '',
+          persona: settings.persona,
           desktopAllowed: job.desktop,
           userName: settings.userName,
         }),
@@ -452,10 +463,25 @@ class AgentRunner {
         return { ok: true, answer: r.answer || (r.approved ? 'yes' : 'no') };
       }
       case 'remember': {
+        const fact = String(a.fact || '').trim();
+        if (!fact) return { ok: false, error: 'nothing to remember' };
+        if (this.d.memory) {
+          const { duplicate } = this.d.memory.remember(fact, { kind: a.kind, source: 'agent' });
+          this.d.memory.save();
+          this.d.settings.set({ memory: this.d.memory.list().map((r) => r.text).slice(-40) });
+          return { ok: true, duplicate };
+        }
         const memory = this.d.settings.get('memory').slice();
-        memory.push(String(a.fact));
+        memory.push(fact);
         this.d.settings.set({ memory: memory.slice(-40) });
         return { ok: true };
+      }
+      case 'recall': {
+        const query = String(a.query || '').trim();
+        if (!this.d.memory) return { ok: true, memories: [], note: 'memory is off' };
+        const hits = this.d.memory.recall(query, { limit: Number(a.limit) || 8 });
+        this.d.memory.save();
+        return { ok: true, memories: hits.map((h) => ({ id: h.id, kind: h.kind, text: h.text })) };
       }
       case 'finish':
         return { ok: true };

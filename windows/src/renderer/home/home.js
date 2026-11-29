@@ -7,6 +7,7 @@
   let section = 'chat';
   let settings = null;
   let status = null;
+  let memories = [];
   let chat = [];
   const jobs = new Map();
   let draft = '';
@@ -86,10 +87,17 @@
 
   // ------------------------------------------------------------ memory
   function memoryView() {
-    const mem = settings.memory || [];
-    return `<div class="page"><h1>Memory</h1><p class="lead">Short facts Clicky remembers about you so answers feel personal. Stored only on this PC and sent to Groq as context with your questions.</p>
-      <div class="card">${mem.length ? mem.map((m, i) => `<span class="pill">${esc(m)}<button data-act="del-mem" data-i="${i}" aria-label="Forget">&#x2715;</button></span>`).join('') : '<span class="muted">Nothing yet. Tell Clicky "remember that I use VS Code".</span>'}</div>
-      <div class="card"><h3>Add a memory</h3><div class="kv"><input id="memnew" class="field" placeholder="e.g. I prefer dark mode"><button class="btn btn-secondary" data-act="add-mem">Remember</button></div></div></div>`;
+    // The store is the source of truth; settings.memory is only a mirror for old data.
+    const mem = memories.length ? memories : (settings.memory || []).map((text, i) => ({ id: 'legacy-' + i, text, kind: 'note' }));
+    const groups = mem.reduce((acc, m) => { (acc[m.kind || 'note'] = acc[m.kind || 'note'] || []).push(m); return acc; }, {});
+    const order = ['identity', 'preference', 'person', 'project', 'routine', 'event', 'note'].filter((k) => groups[k]);
+    const body = mem.length
+      ? order.map((kind) => `<div style="margin-bottom:10px"><div class="d" style="margin-bottom:6px;text-transform:uppercase;letter-spacing:.08em;font-size:11px">${esc(kind)}</div>${groups[kind].map((m) => `<span class="pill">${esc(m.text)}<button data-act="del-mem" data-id="${esc(m.id)}" aria-label="Forget">&#x2715;</button></span>`).join('')}</div>`).join('')
+      : '<span class="muted">Nothing yet. Tell Clicky "remember that I use VS Code".</span>';
+    return `<div class="page"><h1>Memory</h1><p class="lead">What Clicky knows about you, in its own words. Only the memories relevant to your question are sent to the model, not the whole list. Stored on this PC.</p>
+      <div class="card">${body}</div>
+      <div class="card"><h3>Add a memory</h3><div class="kv"><input id="memnew" class="field" placeholder="e.g. I prefer dark mode"><button class="btn btn-secondary" data-act="add-mem">Remember</button></div>
+        <div class="kv" style="margin-top:8px"><button class="btn btn-tertiary" data-act="tidy-mem">Tidy up (merge duplicates)</button><span class="muted">${mem.length} stored</span></div></div></div>`;
   }
 
   // ------------------------------------------------------------ visuals
@@ -142,6 +150,21 @@
   }
 
   // ------------------------------------------------------------ render
+  function flash(message, kind) {
+    const t = document.createElement('div');
+    t.className = 'toast ' + (kind === 'error' ? 'error' : '');
+    t.textContent = message;
+    document.body.appendChild(t);
+    setTimeout(() => t.remove(), 4200);
+  }
+
+  async function refreshMemories() {
+    const r = await api.invoke('memory:list');
+    memories = (r && r.memories) || [];
+    settings = await api.invoke('settings:get');
+    render();
+  }
+
   function render() {
     if (!settings) return;
     renderNav();
@@ -194,8 +217,23 @@
       api.invoke('routine:add', { task, time, days: routineDraft.days.map((d) => DAY_KEYS[d]) });
       routineDraft.task = '';
     },
-    'del-mem': (el) => api.invoke('memory:delete', { index: Number(el.dataset.i) }),
-    'add-mem': () => { const t = val('memnew').trim(); if (t) setSetting({ memory: settings.memory.concat([t]).slice(-40) }); },
+    'del-mem': async (el) => {
+      const id = el.dataset.id || '';
+      if (id.startsWith('legacy-')) await api.invoke('memory:delete', { index: Number(id.slice(7)) });
+      else await api.invoke('memory:forget', { id });
+      await refreshMemories();
+    },
+    'add-mem': async () => {
+      const t = val('memnew').trim();
+      if (!t) return;
+      const r = await api.invoke('memory:add', { text: t });
+      if (r && r.ok) await refreshMemories();
+    },
+    'tidy-mem': async () => {
+      const r = await api.invoke('memory:prune');
+      await refreshMemories();
+      if (r && r.ok) flash(`merged ${r.absorbed}, dropped ${r.dropped}, ${r.total} left`);
+    },
     'make-model': () => { const t = val('modeltopic').trim(); if (t) api.invoke('chat:send', { text: `show me a 3D model of ${t}` }); },
     'save-key': async () => {
       const key = val('keyin').trim();
@@ -271,16 +309,11 @@
   api.on('job-update', (j) => { jobs.set(j.id, j); renderNav(); if (section === 'agent') render(); });
   api.on('chat-msg', (m) => { chat.push(m); if (chat.length > 200) chat.shift(); if (section === 'chat') render(); });
   api.on('home:section', (id) => { if (SECTIONS.some((s) => s.id === id)) setSection(id); });
-  api.on('notify', (n) => {
-    const t = document.createElement('div');
-    t.className = 'toast ' + (n.kind === 'error' ? 'error' : '');
-    t.textContent = n.message;
-    document.body.appendChild(t);
-    setTimeout(() => t.remove(), 4200);
-  });
+  api.on('notify', (n) => flash(n.message, n.kind));
 
-  Promise.all([api.invoke('settings:get'), api.invoke('status:get'), api.invoke('chat:history'), api.invoke('app:info'), api.invoke('job:list')]).then(([st, s, h, info, js]) => {
+  Promise.all([api.invoke('settings:get'), api.invoke('status:get'), api.invoke('chat:history'), api.invoke('app:info'), api.invoke('job:list'), api.invoke('memory:list')]).then(([st, s, h, info, js, mm]) => {
     settings = st; status = s; chat = h || []; appInfo = info || {};
+    memories = (mm && mm.memories) || [];
     (js || []).forEach((j) => jobs.set(j.id, j));
     render();
   });

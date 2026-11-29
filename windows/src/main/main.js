@@ -12,6 +12,7 @@ const { app, BrowserWindow, ipcMain, screen, shell, clipboard, desktopCapturer, 
 
 const log = require('./log');
 const { SettingsStore } = require('./settings');
+const { MemoryStore } = require('./memory');
 const { GroqClient } = require('./groq');
 const { createCapture } = require('./capture');
 const { SpeechQueue, speakWithSapi } = require('./tts');
@@ -94,6 +95,17 @@ function start() {
   log.info('Clicky starting', { version: app.getVersion(), electron: process.versions.electron, e2e: FLAG_E2E });
 
   const settings = new SettingsStore(path.join(userData, 'settings.json'), safeStorage);
+  // Structured memory: migrated once from the old flat settings.memory array.
+  const memory = new MemoryStore({
+    file: path.join(userData, 'memory.json'),
+    maxRecords: (settings.get('memoryEngine') && settings.get('memoryEngine').maxRecords) || 500,
+  }).load();
+  const adopted = memory.adoptLegacy(settings.get('memory'));
+  if (adopted) {
+    memory.save();
+    settings.set({ memory: memory.list().map((r) => r.text).slice(-40) });
+    log.info('memory migrated from settings', { adopted, total: memory.records.length });
+  }
   if (process.env.CLICKY_E2E_MIC) settings.set({ micGranted: true });
   const baseUrl = () => process.env.CLICKY_GROQ_BASE_URL || settings.get('groqBaseUrl');
   const groq = new GroqClient({ getApiKey: () => settings.getApiKey(), getBaseUrl: baseUrl, log });
@@ -304,9 +316,9 @@ function start() {
   // ------------------------------------------------------------ agent + companion
   const ui = wm.buildUi(ctx);
   ctx.ui = ui;
-  const agent = new AgentRunner({ groq, settings, capture, input, tools, uia, screenApi, ui, log, win32 });
+  const agent = new AgentRunner({ groq, settings, capture, input, tools, uia, screenApi, ui, log, win32, memory });
   ctx.agent = agent;
-  const companion = new CompanionManager({ settings, groq, capture, audio, speech, agent, ui, log, screenApi });
+  const companion = new CompanionManager({ settings, groq, capture, audio, speech, agent, ui, log, screenApi, memory });
   ctx.companion = companion;
 
   // ------------------------------------------------------------ permissions
@@ -479,11 +491,52 @@ function start() {
     settings.set({ routines: settings.get('routines').concat([routine]) });
     return { ok: true };
   });
-  handle('memory:delete', ({ index }) => {
+  const syncMemoryView = () => settings.set({ memory: memory.list().map((r) => r.text).slice(-40) });
+  handle('memory:list', () => ({ ok: true, memories: memory.list() }));
+  handle('memory:add', ({ text, kind, tags }) => {
+    const { record, duplicate } = memory.remember(String(text || ''), { kind, tags, source: 'user' });
+    if (!record) return { ok: false, error: 'empty' };
+    memory.save();
+    syncMemoryView();
+    return { ok: true, memory: record, duplicate };
+  });
+  handle('memory:recall', ({ query, limit }) => ({ ok: true, memories: memory.recall(String(query || ''), { limit }) }));
+  handle('memory:forget', ({ id, query }) => {
+    const removed = memory.forget(id || query);
+    memory.save();
+    syncMemoryView();
+    return { ok: true, removed };
+  });
+  handle('memory:prune', () => {
+    const absorbed = memory.consolidate();
+    const dropped = memory.prune();
+    memory.save();
+    syncMemoryView();
+    return { ok: true, absorbed, dropped, total: memory.records.length };
+  });
+  // legacy shape: index into the mirrored settings.memory array
+  handle('memory:delete', ({ index, id }) => {
+    if (id) {
+      memory.forget(id);
+      memory.save();
+      syncMemoryView();
+      return { ok: true };
+    }
     const mem = settings.get('memory').slice();
+    const target = mem[Number(index)];
+    if (target) {
+      memory.forget(target);
+      memory.save();
+    }
     mem.splice(Number(index), 1);
     settings.set({ memory: mem });
     return { ok: true };
+  });
+  handle('persona:set', ({ persona }) => {
+    const id = String(persona || '').toLowerCase();
+    if (!['clicky', 'jarvis'].includes(id)) return { ok: false, error: 'unknown persona' };
+    settings.set({ persona: id });
+    return { ok: true, persona: id };
   });
 
   handle('overlay:ready', (_p, event) => { wm.overlayReady(event.sender); return { ok: true }; });

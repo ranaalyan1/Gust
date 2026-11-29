@@ -318,9 +318,14 @@ class CompanionManager {
   _buildMessages(captures, transcript) {
     const s = this.settings.all();
     const shortcut = SHORTCUT_OPTIONS[s.pushToTalkShortcut] || SHORTCUT_OPTIONS['ctrl+alt'];
+    const recallLimit = (s.memoryEngine && s.memoryEngine.recallLimit) || 14;
+    const memoryBlock = this.d.memory ? this.d.memory.render({ query: transcript, limit: recallLimit }) : '';
     const system = buildTalkSystemPrompt({
       coordinateSpace: s.coordinateSpace,
-      memoryFacts: s.memory,
+      memoryFacts: memoryBlock ? [] : s.memory,
+      memoryBlock,
+      persona: s.persona,
+      userName: s.userName,
       shortcutText: shortcut.displayText.toLowerCase().replace('+', ' + '),
       allowDrive: s.agent.allowDrive,
     });
@@ -398,8 +403,14 @@ class CompanionManager {
     const space = s.coordinateSpace;
     // memory + routines
     if (tags.memories.length) {
-      const mem = Array.from(new Set(s.memory.concat(tags.memories))).slice(-40);
-      this.settings.set({ memory: mem });
+      if (this.d.memory) {
+        for (const fact of tags.memories) this.d.memory.remember(fact, { source: 'companion' });
+        this.d.memory.save();
+        this.settings.set({ memory: this.d.memory.list().map((r) => r.text).slice(-40) });
+      } else {
+        const mem = Array.from(new Set(s.memory.concat(tags.memories))).slice(-40);
+        this.settings.set({ memory: mem });
+      }
     }
     if (tags.routines.length) {
       const routines = s.routines.slice();

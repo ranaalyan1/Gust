@@ -25,6 +25,11 @@ const DEFAULT_SETTINGS = {
   playOnboardingMusic: true,
   micGranted: false,
   userName: '',
+  persona: 'clicky', // clicky | jarvis (see persona.js)
+  memoryEngine: {
+    maxRecords: 500,
+    recallLimit: 14, // how many memories ride along with one question
+  },
   agent: {
     allowDrive: true,
     driveApproval: 'ask', // ask | auto

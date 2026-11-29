@@ -66,13 +66,28 @@ Either:
 | Ask "how do I ..." for something doable | Clicky offers to do it. A banner at the notch asks for approval, then it opens tabs, clicks buttons, types and presses keys itself. |
 | Ask for a visual | It draws circles, arrows, boxes, underlines, highlights, paths, text and numbered steps over your screen, shows an info card with a photo, or opens an interactive 3D model. |
 | Ask for something to run later | Routines (for example "every weekday at 09:00 open my dashboard") are managed in Home -> Routines. |
-| Tell it to remember something | Facts are kept in Home -> Memory and used as context. You can delete them. |
+| Tell it to remember something | Facts are kept in Home -> Memory, typed and de-duplicated. Only the ones relevant to your question are sent to the model. You can delete them or merge duplicates. |
+| Pick a tone | Settings -> Tone: **Clicky** (warm, lowercase) or **Jarvis** (formal, dry, addresses you as "sir" or by name). |
 
 Shortcut options: Control+Alt, Shift+Control, Control+Win, Control+Alt+Space, Shift+Control+Space.
 
 ### Home window
 
 Chat, Agent jobs, Routines, Memory, Visuals and 3D, Settings. Open it from the tray menu.
+
+### Memory
+
+Memory is a small structured store (`memory.json` in the app data folder), not a flat list of strings:
+
+- **Typed** records: identity, preference, person, project, routine, event, note.
+- **Merge on write.** Saying the same thing twice updates one record instead of adding a second, and raises its weight.
+- **Relevance recall.** Each question pulls only the handful of memories that match it, ranked by term overlap, recency and how often a memory has actually been used. Unrelated memories are never sent to the model.
+- **Tidy up.** Home -> Memory -> Tidy up merges near-duplicates, drops expired facts and prunes stale never-used ones, then enforces a record cap.
+- The agent can also call `remember` and `recall` mid-job, so background work starts with what it already knows.
+
+### Tone
+
+`persona.js` owns voice and nothing else, so a tone change cannot break the tag contract (pointing, drawing, cards, driving). Settings -> Tone switches between `clicky` and `jarvis`; the persona is stored in `settings.json` and applied to both the spoken companion and the agent's notes.
 
 ### Safety when Clicky drives your computer
 

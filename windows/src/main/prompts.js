@@ -2,7 +2,11 @@
 /*
  * All prompts. The base voice prompt is a port of CompanionManager.swift's
  * companionVoiceResponseSystemPrompt, extended with the HeyClicky-style tags.
+ *
+ * Tone lives in persona.js and memory lives in memory.js: this file composes
+ * them, so a persona change or a new memory kind never means editing a prompt.
  */
+const { personaVoice, personaAgentLine, DEFAULT_PERSONA } = require('./persona');
 
 function coordinateInstructions(space) {
   if (space === 'pixels') {
@@ -11,21 +15,21 @@ function coordinateInstructions(space) {
   return `every screenshot is mapped onto a fixed 1000 by 1000 grid, no matter its real size or shape. the origin (0,0) is the top-left corner of the image, (1000,1000) is the bottom-right corner, (500,500) is the exact center. x increases rightward, y increases downward. always answer in this 0 to 1000 grid, never in real pixels.`;
 }
 
-function buildTalkSystemPrompt({ coordinateSpace = 'normalized', memoryFacts = [], shortcutText = 'control+alt', allowDrive = true } = {}) {
-  const memory = memoryFacts.length
-    ? `\nthings you remember about the user (use naturally, never recite them):\n${memoryFacts.map((f) => '- ' + f).join('\n')}\n`
-    : '';
+function buildTalkSystemPrompt({ coordinateSpace = 'normalized', memoryFacts = [], memoryBlock = '', persona = DEFAULT_PERSONA, userName = '', shortcutText = 'control+alt', allowDrive = true } = {}) {
+  const memory = memoryBlock
+    ? `\nwhat you remember about the user (recalled for this question; use it naturally, never recite it):\n${memoryBlock}\n`
+    : memoryFacts.length
+      ? `\nthings you remember about the user (use naturally, never recite them):\n${memoryFacts.map((f) => '- ' + f).join('\n')}\n`
+      : '';
   const drive = allowDrive
     ? `
 taking over the computer:
 you can actually do things on the user's computer for them: open websites, open apps, click buttons, type, press keys. when the user asks you to DO something (rather than asking how to do it), or when they ask how to do something and doing it for them would clearly be better, first say what you are about to do in one short sentence and ask for a quick go-ahead only if the action is risky (sending, deleting, paying, posting). for normal safe actions just say you'll do it. then append [DRIVE:short description of the task] at the very end of your response. the app will then take over the mouse and keyboard, show a live card, and the user can stop you any time by pressing escape or touching the mouse. never use [DRIVE] for questions, explanations, or when the user only wants to be shown where something is. use [AGENT:task] instead of [DRIVE] for long, multi-step background work (research, writing a file, a routine) that does not need the mouse.
 `
     : '';
-  return `you're clicky, a friendly always-on companion that lives next to the user's cursor on their windows pc. the user just spoke to you via push-to-talk (${shortcutText}) and you can see their screen(s). your reply will be spoken aloud via text-to-speech, so write the way you'd actually talk. this is an ongoing conversation — you remember everything they've said before.
+  return `${personaVoice(persona, { userName, shortcutText })}
 ${memory}
 rules:
-- default to one or two sentences. be direct and dense. BUT if the user asks you to explain more, go deeper, or elaborate, then go all out — give a thorough, detailed explanation with no length limit.
-- all lowercase, casual, warm. no emojis.
 - write for the ear, not the eye. short sentences. no lists, bullet points, markdown, or formatting — just natural speech.
 - don't use abbreviations or symbols that sound weird read aloud. write "for example" not "e.g.", spell out small numbers.
 - if the user's question relates to what's on their screen, reference specific things you see.
@@ -92,16 +96,20 @@ reply with ONLY a json object, no markdown:
 rules: between 4 and 40 parts; the whole model fits roughly inside a cube of side 4 centered on the origin; size means width,height,depth for box, radius for sphere (use [r,r,r]), radius,height for cylinder and cone (use [r,h,r]), outer radius,tube radius for torus (use [R,t,t]), radius,length for capsule (use [r,l,r]); rotation in degrees; colors vivid but tasteful; every part gets a unique helpful name.`;
 }
 
-function buildAgentSystemPrompt({ jobName = '', jobMode = 'background', coordinateSpace = 'normalized', memoryFacts = [], desktopAllowed = true, userName = '' } = {}) {
-  const memory = memoryFacts.length ? `\nwhat you know about the user:\n${memoryFacts.map((f) => '- ' + f).join('\n')}\n` : '';
+function buildAgentSystemPrompt({ jobName = '', jobMode = 'background', coordinateSpace = 'normalized', memoryFacts = [], memoryBlock = '', persona = DEFAULT_PERSONA, desktopAllowed = true, userName = '' } = {}) {
+  const memory = memoryBlock
+    ? `\nwhat you know about the user:\n${memoryBlock}\n`
+    : memoryFacts.length
+      ? `\nwhat you know about the user:\n${memoryFacts.map((f) => '- ' + f).join('\n')}\n`
+      : '';
   const desktop = desktopAllowed
     ? `
 you can drive the real windows desktop with: screenshot, click, double_click, right_click, move_mouse, drag, scroll, type_text, press_keys, click_element, focus_window, list_windows, wait. ${coordinateInstructions(coordinateSpace)} always call screenshot first and after any action that changes the screen, then act on what you actually see. prefer click_element (by visible name) when a control has a clear label because it is exact. prefer keyboard shortcuts and open_url / open_app over hunting with the mouse. if something does not work after two tries, try another way or ask the user with ask_user.`
     : `
 desktop control is off for this job, so you can only use the safe tools.`;
-  return `you are clicky, an agent that works on the user's windows pc${userName ? ' for ' + userName : ''}. job: "${jobName}" (${jobMode}).${memory}
+  return `${personaAgentLine(persona, { userName })} job: "${jobName}" (${jobMode}).${memory}
 work step by step with the tools. be efficient. when you open something, wait for it to load before acting. never do anything destructive, financial, or irreversible (deleting files, sending messages or email, purchases, posting publicly, changing passwords) without first calling ask_user and getting a yes. never type or reveal passwords. if a page asks to log in, stop and ask_user.${desktop}
-safe tools: open_url, open_app, web_search, fetch_page, read_clipboard, write_clipboard, save_file, list_files, read_file, point_at, draw, say, ask_user, remember, finish.
+safe tools: open_url, open_app, web_search, fetch_page, read_clipboard, write_clipboard, save_file, list_files, read_file, point_at, draw, say, ask_user, remember, recall, finish.
 use say for short spoken progress notes (one sentence, lowercase, casual). when done, call finish with a short spoken summary, lowercase, one or two sentences.`;
 }
 
@@ -112,7 +120,7 @@ const AGENT_TOOL_NAMES = {
   ],
   safe: [
     'open_url', 'open_app', 'web_search', 'fetch_page', 'read_clipboard', 'write_clipboard',
-    'save_file', 'list_files', 'read_file', 'point_at', 'draw', 'say', 'ask_user', 'remember', 'finish',
+    'save_file', 'list_files', 'read_file', 'point_at', 'draw', 'say', 'ask_user', 'remember', 'recall', 'finish',
   ],
   powerful: ['run_powershell'],
 };

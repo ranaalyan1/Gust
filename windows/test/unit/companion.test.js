@@ -8,11 +8,12 @@ const { CompanionManager } = require('../../src/main/companion');
 const { SettingsStore } = require('../../src/main/settings');
 const { SpeechQueue } = require('../../src/main/tts');
 
-function harness({ chatText, chunks }) {
+function harness({ chatText, chunks, memory, persona }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clicky-c-'));
   const settings = new SettingsStore(path.join(dir, 's.json'), null, {});
   settings.setApiKey('k');
   settings.set({ hasCompletedOnboarding: true });
+  if (persona) settings.set({ persona });
   const events = [];
   const played = [];
   const speech = new SpeechQueue({
@@ -47,7 +48,7 @@ function harness({ chatText, chunks }) {
   };
   const audio = { start: async () => {}, stop: async () => ({ wav: Buffer.from('w'), durationMs: 900 }), cancel() {} };
   const agent = { listJobs: () => [], run: async (j) => { events.push(['agent', j.task, j.mode, j.desktop]); return { status: 'done', summary: 'ok' }; }, stopAll() {} };
-  const c = new CompanionManager({ settings, groq, capture, audio, speech, agent, ui, screenApi: {} });
+  const c = new CompanionManager({ settings, groq, capture, audio, speech, agent, ui, screenApi: {}, memory });
   c.refreshPermissions({ microphone: true, screen: true, input: true });
   c.start();
   return { c, events, played, requests, settings };
@@ -111,6 +112,32 @@ test('memory and routines tags persist', async () => {
   await h.c.sendText('hi');
   assert.deepEqual(h.settings.get('memory'), ['name is sam']);
   assert.equal(h.settings.get('routines')[0].task, 'open my inbox');
+});
+
+test('a remembered fact lands in the store and reaches the next prompt', async () => {
+  const { MemoryStore } = require('../../src/main/memory');
+  const memory = new MemoryStore({});
+  const h = harness({ chatText: 'got it. [REMEMBER:prefers tea over coffee]', chunks: ['got it.'], memory });
+  await h.c.sendText('remember i like tea');
+  assert.equal(memory.records.length, 1);
+  assert.match(memory.records[0].text, /tea over coffee/);
+  assert.deepEqual(h.settings.get('memory'), ['prefers tea over coffee'], 'legacy mirror stays in sync');
+
+  // next turn: the recalled memory is in the system prompt, and nothing else is
+  memory.remember('has a sister named hina');
+  h.requests.length = 0;
+  await h.c.sendText('what should i drink in the morning');
+  const system = h.requests[0].messages[0].content;
+  assert.match(system, /tea over coffee/);
+  assert.ok(!/hina/.test(system), 'an unrelated memory is not sent');
+});
+
+test('jarvis tone changes the system prompt for a real turn', async () => {
+  const h = harness({ chatText: 'done.', chunks: ['done.'], persona: 'jarvis' });
+  await h.c.sendText('hello');
+  const system = h.requests[0].messages[0].content;
+  assert.match(system, /jarvis/);
+  assert.ok(!/all lowercase, casual, warm/.test(system));
 });
 
 test('status snapshot is structured-clone safe (IPC)', () => {

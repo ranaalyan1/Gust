@@ -90,6 +90,7 @@
       <div class="segmented"><button data-act="mode-fast" class="${fast ? 'sel' : ''}">Fast</button><button data-act="mode-deep" class="${fast ? '' : 'sel'}">Deep</button></div></div>
       <div class="row" style="padding:4px 0"><div class="name">Show Clicky</div><div class="switch ${settings.cursorEnabled ? 'on' : ''}" data-act="toggle-cursor"></div></div>
       <div class="row" style="padding:4px 0"><div class="name">Voice</div><div class="segmented"><button data-act="tts-groq" class="${settings.ttsProvider === 'groq' ? 'sel' : ''}">Groq</button><button data-act="tts-windows" class="${settings.ttsProvider === 'windows' ? 'sel' : ''}">Windows</button></div></div>
+      <div class="row" style="padding:4px 0"><div class="name">Tone</div><div class="segmented"><button data-act="persona-clicky" class="${settings.persona !== 'jarvis' ? 'sel' : ''}">Clicky</button><button data-act="persona-jarvis" class="${settings.persona === 'jarvis' ? 'sel' : ''}">Jarvis</button></div></div>
     </div>`;
   }
 
@@ -146,6 +147,8 @@
     'grant-mic': () => api.invoke('permissions:request', { name: 'microphone' }),
     'mode-fast': () => api.invoke('settings:set', { modelMode: 'fast' }),
     'mode-deep': () => api.invoke('settings:set', { modelMode: 'deep' }),
+    'persona-clicky': () => api.invoke('settings:set', { persona: 'clicky' }),
+    'persona-jarvis': () => api.invoke('settings:set', { persona: 'jarvis' }),
     'tts-groq': () => api.invoke('settings:set', { ttsProvider: 'groq' }),
     'tts-windows': () => api.invoke('settings:set', { ttsProvider: 'windows' }),
     'toggle-cursor': () => api.invoke('panel:action', { type: 'cursor', enabled: !settings.cursorEnabled }),
